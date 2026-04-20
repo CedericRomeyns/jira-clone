@@ -53,8 +53,11 @@ function toAuthMessage(error: unknown) {
 async function upsertUserProfile(user: User, fullName?: string | null) {
 	const userRef = doc(db as Firestore, "users", user.uid);
 	const existing = await getDoc(userRef);
-	const existingData = existing.exists() ? (existing.data() as { fullName?: string | null; nameLocked?: boolean }) : null;
+	const existingData = existing.exists()
+		? (existing.data() as { fullName?: string | null; nameLocked?: boolean; companyId?: string | null })
+		: null;
 	const savedFullName = existingData?.fullName?.trim();
+	const savedCompanyId = existingData?.companyId?.trim();
 	let resolvedFullName: string | null;
 
 	if (savedFullName || existingData?.nameLocked) {
@@ -67,6 +70,7 @@ async function upsertUserProfile(user: User, fullName?: string | null) {
 		userRef,
 		{
 			uid: user.uid,
+			companyId: savedCompanyId || user.uid,
 			email: user.email,
 			fullName: resolvedFullName,
 			avatarUrl: user.photoURL || null,

@@ -11,3 +11,10 @@ export async function setUserFullName(userId: string, fullName: string): Promise
     body: JSON.stringify({ fullName }),
   });
 }
+
+export async function setUserCompanyId(userId: string, companyId: string): Promise<UserProfile> {
+  return apiClient<UserProfile>(`/users/${encodeURIComponent(userId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ companyId }),
+  });
+}

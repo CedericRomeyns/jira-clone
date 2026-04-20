@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { getUsers, setUserFullName } from "@/services/user-api";
+import { getUsers, setUserCompanyId, setUserFullName } from "@/services/user-api";
 import type { UserProfile } from "@/types";
 
 function getDisplayName(user: UserProfile) {
@@ -15,10 +15,13 @@ export default function UserProfilePage() {
   const params = useParams<{ userId: string }>();
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [fullName, setFullName] = useState("");
+  const [companyId, setCompanyId] = useState("");
   const [darkMode, setDarkMode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [companySaving, setCompanySaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [companyMessage, setCompanyMessage] = useState<string | null>(null);
 
   useEffect(() => {
     getUsers()
@@ -41,7 +44,8 @@ export default function UserProfilePage() {
 
   useEffect(() => {
     setFullName(user?.fullName?.trim() || "");
-  }, [user?.fullName]);
+    setCompanyId(user?.companyId?.trim() || params.userId);
+  }, [params.userId, user?.companyId, user?.fullName]);
 
   useEffect(() => {
     const key = `portfolio:user-settings:${params.userId}`;
@@ -92,6 +96,28 @@ export default function UserProfilePage() {
       setMessage(text);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveCompanyId = async () => {
+    const nextCompanyId = companyId.trim();
+    if (!nextCompanyId) {
+      setCompanyMessage("Workspace ID cannot be empty");
+      return;
+    }
+
+    setCompanySaving(true);
+    setCompanyMessage(null);
+
+    try {
+      const updatedUser = await setUserCompanyId(params.userId, nextCompanyId);
+      setUsers((current) => current.map((item) => (item.id === params.userId ? { ...item, ...updatedUser } : item)));
+      setCompanyMessage("Workspace ID saved. Only users in this workspace can see your projects/tasks.");
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "Failed to save workspace";
+      setCompanyMessage(text);
+    } finally {
+      setCompanySaving(false);
     }
   };
 
@@ -149,6 +175,36 @@ export default function UserProfilePage() {
             className="h-4 w-4 accent-indigo-600"
           />
         </label>
+      </div>
+
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <h2 className="text-lg font-semibold text-slate-800">Workspace Access</h2>
+        <p className="mt-2 text-sm text-slate-600">
+          Users can only access projects and tasks inside the same workspace ID.
+        </p>
+
+        <div className="mt-5 space-y-3">
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium text-slate-700">Workspace ID</span>
+            <input
+              value={companyId}
+              onChange={(event) => setCompanyId(event.target.value)}
+              placeholder="Enter workspace/group id"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-300/40"
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={handleSaveCompanyId}
+            disabled={companySaving || !companyId.trim()}
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {companySaving ? "Saving..." : "Save workspace"}
+          </button>
+
+          {companyMessage && <p className="text-sm text-slate-600">{companyMessage}</p>}
+        </div>
       </div>
 
       <Link

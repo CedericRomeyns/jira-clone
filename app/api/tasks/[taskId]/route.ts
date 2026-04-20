@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db as clientDb } from "@/lib/firebase";
 import { adminDb, admin } from "@/lib/firebaseAdmin";
+import { assertAssigneeInTenant, RequestContextError, resolveTenantContext } from "@/lib/request-context";
 import { doc, getDoc, serverTimestamp, updateDoc } from "firebase/firestore";
 
 type RouteParams = {
@@ -39,6 +40,7 @@ function normalizeTags(value: unknown) {
 
 export async function GET(_request: Request, { params }: RouteParams) {
   try {
+    const tenant = await resolveTenantContext(_request);
     const { taskId } = await params;
 
     if (!taskId) {
@@ -48,6 +50,11 @@ export async function GET(_request: Request, { params }: RouteParams) {
     if (adminDb) {
       const snap = await adminDb.collection("tasks").doc(taskId).get();
       if (!snap.exists) {
+        return NextResponse.json({ error: "Task not found" }, { status: 404 });
+      }
+      const data = snap.data() as { companyId?: string | null };
+      const companyId = normalizeText(data.companyId) || "";
+      if (!companyId || companyId !== tenant.companyId) {
         return NextResponse.json({ error: "Task not found" }, { status: 404 });
       }
       return NextResponse.json({ id: snap.id, ...(snap.data() as Record<string, unknown>) });
@@ -63,14 +70,24 @@ export async function GET(_request: Request, { params }: RouteParams) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 });
     }
 
+    const data = snap.data() as { companyId?: string | null };
+    const companyId = normalizeText(data.companyId) || "";
+    if (!companyId || companyId !== tenant.companyId) {
+      return NextResponse.json({ error: "Task not found" }, { status: 404 });
+    }
+
     return NextResponse.json({ id: snap.id, ...snap.data() });
   } catch (err) {
+    if (err instanceof RequestContextError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     return NextResponse.json({ error: String(err) }, { status: 500 });
   }
 }
 
 export async function PATCH(request: Request, { params }: RouteParams) {
   try {
+    const tenant = await resolveTenantContext(request);
     const { taskId } = await params;
     const body = (await request.json()) as TaskPatchBody;
 
@@ -126,30 +143,16 @@ export async function PATCH(request: Request, { params }: RouteParams) {
         return NextResponse.json({ error: "assigneeId must reference an existing user" }, { status: 400 });
       } else {
         if (adminDb && admin) {
-          const assigneeSnap = await adminDb.collection("users").doc(assigneeId).get();
-          if (!assigneeSnap.exists) {
-            return NextResponse.json({ error: "Assigned user does not exist" }, { status: 400 });
-          }
-          const assigneeData = assigneeSnap.data() as {
-            fullName?: string | null;
-            email?: string | null;
-          };
-          updates.assigneeId = assigneeId;
-          updates.assignee = assigneeData.fullName?.trim() || assigneeData.email?.trim() || assigneeId;
+          const assignee = await assertAssigneeInTenant(assigneeId, tenant.companyId);
+          updates.assigneeId = assignee.assigneeId;
+          updates.assignee = assignee.assignee;
         } else {
           if (!clientDb) {
             return NextResponse.json({ error: "Firebase not initialized" }, { status: 500 });
           }
-          const assigneeSnap = await getDoc(doc(clientDb, "users", assigneeId));
-          if (!assigneeSnap.exists()) {
-            return NextResponse.json({ error: "Assigned user does not exist" }, { status: 400 });
-          }
-          const assigneeData = assigneeSnap.data() as {
-            fullName?: string | null;
-            email?: string | null;
-          };
-          updates.assigneeId = assigneeId;
-          updates.assignee = assigneeData.fullName?.trim() || assigneeData.email?.trim() || assigneeId;
+          const assignee = await assertAssigneeInTenant(assigneeId, tenant.companyId);
+          updates.assigneeId = assignee.assigneeId;
+          updates.assignee = assignee.assignee;
         }
       }
     } else if ("assignee" in body) {
@@ -164,6 +167,12 @@ export async function PATCH(request: Request, { params }: RouteParams) {
       const taskRef = adminDb.collection("tasks").doc(taskId);
       const existing = await taskRef.get();
       if (!existing.exists) {
+        return NextResponse.json({ error: "Task not found" }, { status: 404 });
+      }
+
+      const existingData = existing.data() as { companyId?: string | null };
+      const existingCompanyId = normalizeText(existingData.companyId) || "";
+      if (!existingCompanyId || existingCompanyId !== tenant.companyId) {
         return NextResponse.json({ error: "Task not found" }, { status: 404 });
       }
 
@@ -186,6 +195,12 @@ export async function PATCH(request: Request, { params }: RouteParams) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 });
     }
 
+    const existingData = existing.data() as { companyId?: string | null };
+    const existingCompanyId = normalizeText(existingData.companyId) || "";
+    if (!existingCompanyId || existingCompanyId !== tenant.companyId) {
+      return NextResponse.json({ error: "Task not found" }, { status: 404 });
+    }
+
     await updateDoc(taskRef, {
       ...updates,
       updatedAt: serverTimestamp(),
@@ -194,6 +209,9 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     const updated = await getDoc(taskRef);
     return NextResponse.json({ id: updated.id, ...updated.data() });
   } catch (err) {
+    if (err instanceof RequestContextError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     return NextResponse.json({ error: String(err) }, { status: 500 });
   }
 }
